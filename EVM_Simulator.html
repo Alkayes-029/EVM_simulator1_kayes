@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EVM FSM Simulator</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #111827; color: white; display: flex; flex-direction: column; align-items: center; padding: 20px; }
+        .board { background-color: #1E3A5F; padding: 30px; border-radius: 10px; border: 2px solid #00C8FF; width: 600px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        .screen { background-color: #000; border: 4px solid #333; padding: 20px; text-align: center; font-family: 'Courier New', Courier, monospace; font-size: 32px; color: #00FF00; letter-spacing: 5px; margin-bottom: 20px; border-radius: 5px;}
+        .led-container { display: flex; justify-content: space-around; margin-bottom: 20px; }
+        .led-box { text-align: center; font-size: 12px; }
+        .led { width: 20px; height: 20px; border-radius: 50%; background-color: #333; margin: 0 auto 5px auto; border: 2px solid #111; }
+        .led.active-IDLE { background-color: #ff3333; box-shadow: 0 0 10px #ff3333; }
+        .led.active-ENABLE { background-color: #33ff33; box-shadow: 0 0 10px #33ff33; }
+        .led.active-CAST { background-color: #33ccff; box-shadow: 0 0 10px #33ccff; }
+        .led.active-ERR { background-color: #ff9900; box-shadow: 0 0 10px #ff9900; }
+        .controls { display: flex; justify-content: space-between; margin-bottom: 20px; }
+        .switches { display: flex; gap: 10px; }
+        
+        /* New Push Button Styles */
+        button { background-color: #CC0000; color: white; border: none; padding: 10px 15px; border-radius: 5px; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        button:hover { background-color: #ff3333; }
+        button:disabled { background-color: #555; color: #888; cursor: not-allowed; box-shadow: none; border-color: #555; }
+        
+        .toggle-btn { background-color: #2a2a2a; color: #888; border: 2px solid #444; }
+        .toggle-btn:hover { background-color: #444; }
+        .toggle-btn.on { background-color: #00C8FF; color: #000; border: 2px solid #00C8FF; box-shadow: 0 0 10px #00C8FF; }
+        .toggle-btn.on:hover { background-color: #33d6ff; }
+
+        .candidates { display: flex; justify-content: space-around; margin-bottom: 20px; }
+        .candidates button { background-color: #0A1628; border: 1px solid #00C8FF; }
+        .candidates button:hover:not(:disabled) { background-color: #00C8FF; color: black; }
+        .memory { background-color: #0A1628; padding: 10px; font-size: 12px; font-family: monospace; border-radius: 5px; color: #00C8FF;}
+    </style>
+</head>
+<body>
+
+    <h2>FPGA EVM Simulator (Nexys A7)</h2>
+
+    <div class="board">
+        <div class="screen" id="display">ID: 0000</div>
+        
+        <div class="led-container">
+            <div class="led-box"><div class="led active-IDLE" id="ld0"></div>LD0 (IDLE)</div>
+            <div class="led-box"><div class="led" id="ld1"></div>LD1 (ENABLE)</div>
+            <div class="led-box"><div class="led" id="ld2"></div>LD2 (CAST)</div>
+            <div class="led-box"><div class="led" id="ld3"></div>LD3 (ERR)</div>
+        </div>
+
+        <div class="controls">
+            <div class="switches">
+                <button id="btn3" class="toggle-btn" onclick="toggleID(3)">Bit 3</button>
+                <button id="btn2" class="toggle-btn" onclick="toggleID(2)">Bit 2</button>
+                <button id="btn1" class="toggle-btn" onclick="toggleID(1)">Bit 1</button>
+                <button id="btn0" class="toggle-btn" onclick="toggleID(0)">Bit 0</button>
+            </div>
+            <button id="btnConfirm" onclick="confirmID()">BTNC (Confirm)</button>
+        </div>
+
+        <div class="candidates">
+            <button id="cand1" disabled onclick="castVote(0)">Cand 1 (BTNU)</button>
+            <button id="cand2" disabled onclick="castVote(1)">Cand 2 (BTNL)</button>
+            <button id="cand3" disabled onclick="castVote(2)">Cand 3 (BTNR)</button>
+            <button id="cand4" disabled onclick="castVote(3)">Cand 4 (BTND)</button>
+        </div>
+
+        <div class="controls" style="justify-content: center; gap: 20px;">
+            <button id="btnRelease" style="background-color: #555;" disabled onclick="releaseBtn()">Release Buttons</button>
+            
+            <button id="btnResult" class="toggle-btn" onclick="toggleResultMode()">Result Mode</button>
+            
+            <button style="background-color: #8B0000;" onclick="hardwareReset()">Reset</button>
+        </div>
+
+        <div class="memory" id="memoryLog">Voter Register [15:0]: 0000000000000000</div>
+    </div>
+
+    <script>
+        let fsmState = 'IDLE';
+        let voterRegister = Array(16).fill(0);
+        let votes = [0, 0, 0, 0];
+        let currentID = 0;
+        
+        // State variables for the new push buttons
+        let idBits = [0, 0, 0, 0];
+        let isResultMode = false;
+
+        // Function to handle ID push button clicks
+        function toggleID(index) {
+            idBits[index] = idBits[index] === 0 ? 1 : 0;
+            let btn = document.getElementById('btn' + index);
+            if (idBits[index] === 1) {
+                btn.classList.add('on');
+            } else {
+                btn.classList.remove('on');
+            }
+            updateDisplay();
+        }
+
+        // Function to handle Result Mode push button click
+        function toggleResultMode() {
+            isResultMode = !isResultMode;
+            let btn = document.getElementById('btnResult');
+            if (isResultMode) {
+                btn.classList.add('on');
+            } else {
+                btn.classList.remove('on');
+            }
+            updateDisplay();
+        }
+
+        // Calculate binary value from the push button states
+        function getButtonValue() {
+            return (idBits[3] * 8) + (idBits[2] * 4) + (idBits[1] * 2) + idBits[0];
+        }
+
+        function updateDisplay() {
+            const display = document.getElementById('display');
+            
+            if (isResultMode) {
+                display.innerText = `${votes[3].toString(16)}${votes[2].toString(16)}${votes[1].toString(16)}${votes[0].toString(16)}`.padStart(8, '0').toUpperCase();
+                display.style.color = "#00C8FF";
+            } else {
+                display.style.color = "#00FF00";
+                if (fsmState === 'IDLE' || fsmState === 'CHECK') {
+                    let bin = getButtonValue().toString(2).padStart(4, '0');
+                    display.innerText = `ID: ${bin}`;
+                } else if (fsmState === 'ENABLE') {
+                    display.innerText = "VOTE NOW";
+                } else if (fsmState === 'CAST') {
+                    display.innerText = "SUCCESS ";
+                } else if (fsmState === 'ERR') {
+                    display.innerText = "--------";
+                    display.style.color = "#FF0000";
+                }
+            }
+            updateLEDs();
+            document.getElementById('memoryLog').innerText = `Voter Register [15:0]: ${voterRegister.slice().reverse().join('')}`;
+        }
+
+        function updateLEDs() {
+            document.getElementById('ld0').className = 'led ' + (fsmState === 'IDLE' ? 'active-IDLE' : '');
+            document.getElementById('ld1').className = 'led ' + (fsmState === 'ENABLE' ? 'active-ENABLE' : '');
+            document.getElementById('ld2').className = 'led ' + (fsmState === 'CAST' ? 'active-CAST' : '');
+            document.getElementById('ld3').className = 'led ' + (fsmState === 'ERR' ? 'active-ERR' : '');
+            
+            let enableBtns = (fsmState === 'ENABLE');
+            document.getElementById('cand1').disabled = !enableBtns;
+            document.getElementById('cand2').disabled = !enableBtns;
+            document.getElementById('cand3').disabled = !enableBtns;
+            document.getElementById('cand4').disabled = !enableBtns;
+            document.getElementById('btnConfirm').disabled = (fsmState !== 'IDLE');
+            document.getElementById('btnRelease').disabled = (fsmState !== 'CAST' && fsmState !== 'ERR');
+        }
+
+        function confirmID() {
+            if (fsmState !== 'IDLE') return;
+            currentID = getButtonValue();
+            fsmState = 'CHECK';
+            updateDisplay();
+            
+            setTimeout(() => {
+                if (voterRegister[currentID] === 1) {
+                    fsmState = 'ERR';
+                } else {
+                    fsmState = 'ENABLE';
+                }
+                updateDisplay();
+            }, 500); // Simulate clock cycle delay
+        }
+
+        function castVote(candIndex) {
+            if (fsmState !== 'ENABLE') return;
+            votes[candIndex]++;
+            voterRegister[currentID] = 1;
+            fsmState = 'CAST';
+            updateDisplay();
+        }
+
+        function releaseBtn() {
+            fsmState = 'IDLE';
+            updateDisplay();
+        }
+
+        function hardwareReset() {
+            fsmState = 'IDLE';
+            voterRegister = Array(16).fill(0);
+            votes = [0, 0, 0, 0];
+            
+            // Turn off all toggle buttons
+            idBits = [0, 0, 0, 0];
+            isResultMode = false;
+            for(let i=0; i<4; i++) {
+                document.getElementById('btn' + i).classList.remove('on');
+            }
+            document.getElementById('btnResult').classList.remove('on');
+            
+            updateDisplay();
+        }
+    </script>
+</body>
+</html>

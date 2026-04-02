@@ -119,7 +119,13 @@
             const display = document.getElementById('display');
             
             if (isResultMode) {
-                display.innerText = `${votes[3].toString(16)}${votes[2].toString(16)}${votes[1].toString(16)}${votes[0].toString(16)}`.padStart(8, '0').toUpperCase();
+                // FORMATTED AS: [Cand1(2-digits)][Cand2(2-digits)][Cand3(2-digits)][Cand4(2-digits)]
+                let c1 = votes[0].toString().padStart(2, '0');
+                let c2 = votes[1].toString().padStart(2, '0');
+                let c3 = votes[2].toString().padStart(2, '0');
+                let c4 = votes[3].toString().padStart(2, '0');
+                
+                display.innerText = `${c1}${c2}${c3}${c4}`;
                 display.style.color = "#00C8FF";
             } else {
                 display.style.color = "#00FF00";
